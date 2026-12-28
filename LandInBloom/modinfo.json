@@ -1,0 +1,14 @@
+{
+    "$schema": "https://moddbcdn.vintagestory.at/schema/modinfo.latest.json",
+    "type": "Code",
+    "modid": "landinbloom",
+    "name": "Land in Bloom",
+    "authors": [
+        "SergeiStory28"
+    ],
+    "description": "Overhauls the mechanics of berry bushes and fruit trees to adapt to the environment and player. Inspired by the work of Ivan Michurin.",
+    "version": "0.1.0",
+    "dependencies": {
+        "game": "1.22.0"
+    }
+}
