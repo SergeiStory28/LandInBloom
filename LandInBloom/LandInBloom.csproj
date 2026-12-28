@@ -38,4 +38,14 @@
         </Content>
     </ItemGroup>
 
+    <ItemGroup>
+      <Folder Include="assets\landinbloom\blocktypes\" />
+      <Folder Include="assets\landinbloom\itemtypes\" />
+      <Folder Include="assets\landinbloom\patches\survival\blocktypes\plant\" />
+      <Folder Include="assets\landinbloom\recipes\" />
+      <Folder Include="assets\landinbloom\shapes\" />
+      <Folder Include="assets\landinbloom\textures\" />
+      <Folder Include="Systems\FruitTree\" />
+    </ItemGroup>
+
 </Project>

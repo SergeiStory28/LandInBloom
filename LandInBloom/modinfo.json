@@ -6,6 +6,7 @@
     "authors": [
         "SergeiStory28"
     ],
+    "website": "https://github.com/SergeiStory28/LandInBloom.git",
     "description": "Overhauls the mechanics of berry bushes and fruit trees to adapt to the environment and player. Inspired by the work of Ivan Michurin.",
     "version": "0.1.0",
     "dependencies": {

@@ -1,5 +1,8 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 
+using System.Linq;
+using HarmonyLib;
+using LandInBloom.Systems.FruitingBush;
 using Vintagestory.API.Client;
 using Vintagestory.API.Server;
 using Vintagestory.API.Config;
@@ -9,20 +12,56 @@ namespace LandInBloom;
 
 public class LandInBloomModSystem : ModSystem
 {
-    // Called on server and client
-    // Useful for registering block/entity classes on both sides
+    public const string BushHeredityBehaviorName = "LandInBloom.BushHeredity";
+    public const string CuttingHeredityBehaviorName = "LandInBloom.CuttingHeredity";
+    
+    private Harmony? harmony;
+    
     public override void Start(ICoreAPI api)
     {
-        Mod.Logger.Notification("Hello from Land in Bloom: " + api.Side);
+        base.Start(api);
+        
+        api.RegisterBlockEntityBehaviorClass(BushHeredityBehaviorName, typeof(BEBehaviorBushHeredity));
+        api.RegisterBlockEntityBehaviorClass(CuttingHeredityBehaviorName, typeof(BEBehaviorCuttingHeredity));
+        
+        if (!Harmony.HasAnyPatches(Mod.Info.ModID))
+        {
+            harmony = new Harmony(Mod.Info.ModID);
+            harmony.PatchAll();
+        }
     }
 
-    public override void StartServerSide(ICoreServerAPI api)
+    public override void AssetsFinalize(ICoreAPI api)
     {
-        Mod.Logger.Notification("Hello from Land in Bloom server side: " + Lang.Get("landinbloom:hello"));
+        base.AssetsFinalize(api);
+
+        foreach (var block in api.World.Blocks)
+        {
+            if (block?.Code == null || block.BlockEntityBehaviors == null) continue;
+            
+            TryAttatchBehavior(block, targetBehavior: "FruitingBush", newBehavior: BushHeredityBehaviorName);
+            TryAttatchBehavior(block, targetBehavior: "FruitingBushCutting", newBehavior: CuttingHeredityBehaviorName);
+        }
     }
 
-    public override void StartClientSide(ICoreClientAPI api)
+    private static void TryAttatchBehavior(Block block, string targetBehavior, string newBehavior)
     {
-        Mod.Logger.Notification("Hello from Land in Bloom client side: " + Lang.Get("landinbloom:hello"));
+        bool hasTarget = block.BlockEntityBehaviors.Any(b => b.Name == targetBehavior);
+        bool alreadyAttached = block.BlockEntityBehaviors.Any(b => b.Name == newBehavior);
+        
+        if (!hasTarget || alreadyAttached) return;
+
+        block.BlockEntityBehaviors =
+        [
+            .. block.BlockEntityBehaviors,
+            new BlockEntityBehaviorType { Name = newBehavior }
+        ];
+    }
+
+    public override void Dispose()
+    {
+        harmony?.UnpatchAll(Mod.Info.ModID);
+        harmony = null;
+        base.Dispose();
     }
 }

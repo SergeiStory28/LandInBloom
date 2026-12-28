@@ -112,6 +112,16 @@ public sealed class PackageTask : FrostingTask<BuildContext>
         {
             context.CopyFile($"../{BuildContext.ProjectName}/modicon.png", $"../Releases/{context.Name}/modicon.png");
         }
+        
+        if (context.FileExists("../LICENSE"))
+        {
+            context.CopyFile("../LICENSE", $"../Releases/{context.Name}/LICENSE");
+        }
+
+        if (context.FileExists("../README.md"))
+        {
+            context.CopyFile("../README.md", $"../Releases/{context.Name}/README.md");
+        }
 
         context.Zip($"../Releases/{context.Name}", $"../Releases/{context.Name}_{context.Version}.zip");
     }
