@@ -3,9 +3,6 @@
 using System.Linq;
 using HarmonyLib;
 using LandInBloom.Systems.FruitingBush;
-using Vintagestory.API.Client;
-using Vintagestory.API.Server;
-using Vintagestory.API.Config;
 using Vintagestory.API.Common;
 
 namespace LandInBloom;

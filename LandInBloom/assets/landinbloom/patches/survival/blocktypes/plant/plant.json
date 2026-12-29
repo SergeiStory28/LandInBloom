@@ -1,0 +1,20 @@
+[
+  {
+    "op": "add",
+    "path": "/attributes/landinbloom",
+    "value": {
+      "baseFrostDieTempByType": {
+        "*-beautyberry-*": -6,
+        "@.*-(strawberry|blackberry|raspberry)-.*": -14,
+        "*-cloudberry-*": -35,
+        "*": -20
+      },
+      "baseHeatDieTempByType": {
+        "*-cloudberry-*": 28,
+        "@.*-(beautyberry|blackberry|raspberry)-.*": 44,
+        "*": 39
+      }
+    },
+    "file": "game:blocktypes/plant/fruitingbush.json"
+  }
+]

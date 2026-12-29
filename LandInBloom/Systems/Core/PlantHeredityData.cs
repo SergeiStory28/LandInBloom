@@ -69,6 +69,7 @@ public class PlantHeredityData
         
         ColdHardinessOffset = sub.GetFloat("coldHardinessOffset");
         HeatToleranceOffset = sub.GetFloat("heatToleranceOffset");
+        
         return true;
     }
 
@@ -109,4 +110,14 @@ public class PlantHeredityData
         long id = BitConverter.ToInt64(hash, 0) & long.MaxValue;
         return id == 0 ? 1 : id;
     }
+
+    public PlantHeredityData Clone() => (PlantHeredityData)MemberwiseClone();
+    
+    public PlantHeredityData CreateFromCutting()
+    {
+        var copy = Clone();
+        copy.Plasticity = MathF.Min(copy.Plasticity, 0.15f);
+        return copy;
+    }
+    
 }

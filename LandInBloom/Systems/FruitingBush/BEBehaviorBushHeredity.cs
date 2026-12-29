@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
+using System;
 using System.Text;
 using LandInBloom.Systems.Core;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
+using Vintagestory.GameContent;
 
 namespace LandInBloom.Systems.FruitingBush;
 
@@ -12,6 +14,9 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
 {
     public PlantHeredityData Data { get; private set; } = new();
     private bool isInitialized;
+    private bool conditionInitialized;
+    
+    
     
     public BEBehaviorBushHeredity(BlockEntity blockEntity) : base(blockEntity) { }
 
@@ -19,13 +24,43 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
     {
         base.Initialize(api, properties);
 
-        if (api.Side == EnumAppSide.Server && !isInitialized)
+        if (api.Side != EnumAppSide.Server) return;
+
+        if (!isInitialized)
         {
             var climate = api.World.BlockAccessor.GetClimateAt(Pos, EnumGetClimateMode.WorldGenValues);
             string species = Block.Variant.TryGetValue("type", out var t) ? t : Block.Code.Path;
-            
+
             Data = PlantHeredityData.CreateWildEcotype(Pos, api.World.Seed, climate, species);
             isInitialized = true;
+            Blockentity.MarkDirty();
+        }
+
+        if (!conditionInitialized)
+        {
+            var nowClimate = api.World.BlockAccessor.GetClimateAt(Pos, EnumGetClimateMode.NowValues);
+            float nowTemp = nowClimate?.Temperature ?? 15f;
+            Condition.WoodHardening = Math.Clamp((12f - nowTemp) / 14f, 0f, 1f);
+            conditionInitialized = true;
+            Blockentity.MarkDirty();
+        }
+
+        ClearVanillaTraits();
+    }
+
+    public override void OnBlockPlaced(ItemStack? byItemStack = null)
+    {
+        base.OnBlockPlaced(byItemStack);
+        ClearVanillaTraits();
+    }
+
+    private void ClearVanillaTraits()
+    {
+        if (Api.Side != EnumAppSide.Server) return;
+        var beBush = Blockentity.GetBehavior<BEBehaviorFruitingBush>();
+        if (beBush != null && beBush.BState.Traits.Length > 0)
+        {
+            beBush.BState.Traits = [];
             Blockentity.MarkDirty();
         }
     }
@@ -34,12 +69,14 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
     {
         base.FromTreeAttributes(tree, worldAccessForResolve);
         isInitialized = Data.TryLoadFromTreeAttributes(tree);
+        conditionInitialized = Condition.TryLoadFromTreeAttributes(tree);
     }
 
     public override void ToTreeAttributes(ITreeAttribute tree)
     {
         base.ToTreeAttributes(tree);
-        Data.ToTreeAttributes(tree);
+        if (isInitialized) Data.ToTreeAttributes(tree);
+        if (conditionInitialized) Condition.ToTreeAttributes(tree);
     }
 
     public override void GetBlockInfo(IPlayer forPlayer, StringBuilder dsc)
@@ -47,16 +84,24 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
         base.GetBlockInfo(forPlayer, dsc);
         if (!isInitialized) return;
 
-        string label = Data.CultivarName ?? $"Wild Ecotype #{Data.LineageId & 0xFFFF:X4}";
-        dsc.AppendLine($"Lineage: {label} (Gen {Data.Generation})");
-        dsc.AppendLine($"Origin: {Data.OriginTemperature:0.#}°C, {Data.OriginRainfall * 100:0}% rain");
-        dsc.AppendLine($"Plasticity: {Data.Plasticity * 100:0}");
-        dsc.AppendLine($"Hardiness: {Data.ColdHardinessOffset:+0.#;-0.#;0}°C cold, {Data.HeatToleranceOffset:+0.#;-0.#;0}°C heat");
+        bool showDebug = Api is ICoreClientAPI capi && capi.Settings.Bool["extendedDebugInfo"];
+        var beBush = Blockentity.GetBehavior<BEBehaviorFruitingBush>();
+        bool isDormant = beBush?.BState.Growthstate == EnumFruitingBushGrowthState.Dormant;
 
-        if (Api is ICoreClientAPI capi && capi.Settings.Bool["extendedDebugInfo"])
-        {
-            dsc.AppendLine($"[LiB Debug] Hash: {Data.LineageId:X16}");
-            dsc.AppendLine($"[LiB Debug] Yield: {Data.YieldMultiplier:0.##}x | Ripe: {Data.RipeDurationMultiplier:0.##}x | NPK: {Data.NutrientUseMultiplier:0.##}x");
-        }
+        PlantHudFormatter.AppendPlantInfo(dsc, Data, showDebug, Condition, isDormant, BaseFrostDieTemp, BaseHeatDieTemp);
     }
+
+    public void SetHeredity(PlantHeredityData data)
+    {
+        Data = data;
+        isInitialized = true;
+        Blockentity.MarkDirty();
+    }
+    
+    public PlantConditionState Condition { get; private set; } = new();
+    
+    public float BaseFrostDieTemp => Block.Attributes?["landinbloom"]?["baseFrostDieTemp"].AsFloat(-18f) ?? -18f;
+    public float BaseHeatDieTemp => Block.Attributes?["landinbloom"]?["baseHeatDieTemp"].AsFloat(39f) ?? 39f;
+    
+    
 }
