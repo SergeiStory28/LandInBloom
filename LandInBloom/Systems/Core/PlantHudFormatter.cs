@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 using System.Text;
+using System.Collections.Generic;
 
 namespace LandInBloom.Systems.Core;
 
@@ -47,8 +48,10 @@ public static class PlantHudFormatter
             dsc.AppendLine($"<font color=\"{ColorDebug}\">Heredity: Fixed</font>");
 
         dsc.AppendLine(
-            $"Adaptation: <font color=\"{ColorFrost}\">{data.ColdHardinessOffset:+0.#;-0.#;0}°C cold</font>, " +
+            $"Tolerance: <font color=\"{ColorFrost}\">{data.ColdHardinessOffset:+0.#;-0.#;0}°C cold</font>, " +
             $"<font color=\"{ColorHeat}\">{data.HeatToleranceOffset:+0.#;-0.#;0}°C heat</font>");
+        
+        AppendQualitativeTraits(dsc, data);
 
         if (condition != null)
         {
@@ -88,6 +91,28 @@ public static class PlantHudFormatter
             float frostLim = Plasticity.GetEffectiveFrostLimit(data, condition, baseFrostDie.Value);
             float heatLim = Plasticity.GetEffectiveHeatLimit(data, baseHeatDie.Value);
             dsc.AppendLine($"<font color=\"{ColorDebug}\">[LiB Debug] Lethal: {frostLim:0.#}°C / {heatLim:0.#}°C (base {baseFrostDie.Value:0.#}°C / {baseHeatDie.Value:0.#}°C)</font>");
+        }
+    }
+    
+    private static void AppendQualitativeTraits(StringBuilder dsc, PlantHeredityData data)
+    {
+        var traits = new List<string>(3);
+
+        if (data.YieldMultiplier >= 1.85f)      traits.Add($"<font color=\"{ColorWarn}\">Exceptional yield</font>");
+        else if (data.YieldMultiplier >= 1.35f) traits.Add($"<font color=\"{ColorGood}\">Prolific yield</font>");
+        else if (data.YieldMultiplier >= 1.10f) traits.Add($"<font color=\"{ColorGood}\">High yield</font>");
+        else if (data.YieldMultiplier <= 0.88f) traits.Add($"<font color=\"{ColorTender}\">Sparse yield</font>");
+
+        if (data.NutrientUseMultiplier <= 0.82f)      traits.Add($"<font color=\"{ColorGood}\">Thrifty feeder</font>");
+        else if (data.NutrientUseMultiplier >= 1.30f) traits.Add($"<font color=\"{ColorTender}\">Voracious feeder</font>");
+        else if (data.NutrientUseMultiplier >= 1.15f) traits.Add($"<font color=\"{ColorWarn}\">Heavy feeder</font>");
+
+        if (data.RipeDurationMultiplier >= 1.15f)      traits.Add($"<font color=\"{ColorGood}\">Long-holding fruit</font>");
+        else if (data.RipeDurationMultiplier <= 0.85f) traits.Add($"<font color=\"{ColorWarn}\">Brief harvest window</font>");
+
+        if (traits.Count > 0)
+        {
+            dsc.AppendLine($"Traits: {string.Join(", ", traits)}");
         }
     }
 }
