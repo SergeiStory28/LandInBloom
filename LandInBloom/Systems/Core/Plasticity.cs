@@ -173,7 +173,7 @@ public static class Plasticity
         float baseFrostDie)
     {
         float fullFrostLimit = baseFrostDie - heredity.ColdHardinessOffset;
-        const float wateryShootLimit = -3f;
+        float wateryShootLimit = MathF.Max(-3f, fullFrostLimit);
         return wateryShootLimit + (fullFrostLimit - wateryShootLimit) * state.WoodHardening;
     }
 

@@ -77,7 +77,8 @@ public class PlantHeredityData
         BlockPos pos,
         int worldSeed,
         ClimateCondition? climate,
-        string species)
+        string species,
+        float initialPlasticity = 0.15f)
     {
         int regionX = pos.X >> 9;
         int regionZ = pos.Z >> 9;
@@ -96,7 +97,7 @@ public class PlantHeredityData
         {
             LineageId = ComputeRegionLineageId(worldSeed, regionX, regionZ, species),
             Generation = 0,
-            Plasticity = 0.15f, // will need to move this default to a json for world gen config
+            Plasticity = initialPlasticity, // will need to move this default to a json for world gen config
             OriginTemperature = originTemp,
             OriginRainfall = originRain,
             ColdHardinessOffset = coldHardiness,
@@ -113,10 +114,10 @@ public class PlantHeredityData
 
     public PlantHeredityData Clone() => (PlantHeredityData)MemberwiseClone();
     
-    public PlantHeredityData CreateFromCutting()
+    public PlantHeredityData CreateFromCutting(float maxPlasticity = 0.15f)
     {
         var copy = Clone();
-        copy.Plasticity = MathF.Min(copy.Plasticity, 0.15f);
+        copy.Plasticity = MathF.Min(copy.Plasticity, maxPlasticity);
         return copy;
     }
     

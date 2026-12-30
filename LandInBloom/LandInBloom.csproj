@@ -44,7 +44,6 @@
       <Folder Include="assets\landinbloom\recipes\" />
       <Folder Include="assets\landinbloom\shapes\" />
       <Folder Include="assets\landinbloom\textures\" />
-      <Folder Include="Systems\FruitTree\" />
     </ItemGroup>
 
 </Project>

@@ -2,9 +2,11 @@
 
 using System.Linq;
 using HarmonyLib;
-using LandInBloom.Systems.FruitingBush;
-using Vintagestory.API.Common;
 using LandInBloom.Systems.Core;
+using LandInBloom.Systems.FruitingBush;
+using LandInBloom.Systems.FruitTree;
+using Vintagestory.API.Common;
+using Vintagestory.GameContent;
 
 namespace LandInBloom;
 
@@ -13,6 +15,7 @@ public class LandInBloomModSystem : ModSystem
     public const string BushHeredityBehaviorName = "LandInBloom.BushHeredity";
     public const string CuttingHeredityBehaviorName = "LandInBloom.CuttingHeredity";
     public const string ProduceQualityBehaviorName = "LandInBloom.ProduceQuality";
+    public const string FruitTreeHeredityBehaviorName = "LandInBloom.FruitTreeHeredity";
     
     private Harmony? harmony;
     
@@ -23,6 +26,7 @@ public class LandInBloomModSystem : ModSystem
         api.RegisterBlockEntityBehaviorClass(BushHeredityBehaviorName, typeof(BEBehaviorBushHeredity));
         api.RegisterBlockEntityBehaviorClass(CuttingHeredityBehaviorName, typeof(BEBehaviorCuttingHeredity));
         api.RegisterCollectibleBehaviorClass(ProduceQualityBehaviorName, typeof(CollectibleBehaviorProduceQuality));
+        api.RegisterBlockEntityBehaviorClass(FruitTreeHeredityBehaviorName, typeof(BEBehaviorFruitTreeHeredity));
         
         if (!Harmony.HasAnyPatches(Mod.Info.ModID))
         {
@@ -37,8 +41,14 @@ public class LandInBloomModSystem : ModSystem
 
         foreach (var block in api.World.Blocks)
         {
-            if (block?.Code == null || block.BlockEntityBehaviors == null) continue;
-            
+            if (block?.Code == null) continue;
+
+            if (block is BlockFruitTreePart)
+            {
+                AttachBehaviorDirectly(block, FruitTreeHeredityBehaviorName);
+            }
+
+            if (block.BlockEntityBehaviors == null) continue;
             TryAttatchBehavior(block, targetBehavior: "FruitingBush", newBehavior: BushHeredityBehaviorName);
             TryAttatchBehavior(block, targetBehavior: "FruitingBushCutting", newBehavior: CuttingHeredityBehaviorName);
         }
@@ -66,6 +76,18 @@ public class LandInBloomModSystem : ModSystem
         block.BlockEntityBehaviors =
         [
             .. block.BlockEntityBehaviors,
+            new BlockEntityBehaviorType { Name = newBehavior }
+        ];
+    }
+    
+    private static void AttachBehaviorDirectly(Block block, string newBehavior)
+    {
+        var existing = block.BlockEntityBehaviors ?? [];
+        if (existing.Any(b => b.Name == newBehavior)) return;
+
+        block.BlockEntityBehaviors =
+        [
+            .. existing,
             new BlockEntityBehaviorType { Name = newBehavior }
         ];
     }
