@@ -1,3 +1,28 @@
 {
-    "hello": "hello world!"
+    "item-bushseed-beautyberry": "Beautyberry seeds",
+    "item-bushseed-blackberry": "Blackberry seeds",
+    "item-bushseed-blueberry": "Blueberry seeds",
+    "item-bushseed-cloudberry": "Cloudberry seeds",
+    "item-bushseed-cranberry": "Cranberry seeds",
+    "item-bushseed-blackcurrant": "Blackcurrant seeds",
+    "item-bushseed-raspberry": "Raspberry seeds",
+    "item-bushseed-redcurrant": "Redcurrant seeds",
+    "item-bushseed-whitecurrant": "Whitecurrant seeds",
+    "item-bushseed-strawberry": "Strawberry seeds",
+
+    "item-treeseed-pinkapple": "Pink apple seeds",
+    "item-treeseed-redapple": "Red apple seeds",
+    "item-treeseed-yellowapple": "Yellow apple seeds",
+    "item-treeseed-cherry": "Cherry pits",
+    "item-treeseed-peach": "Peach pits",
+    "item-treeseed-pear": "Pear seeds",
+    "item-treeseed-mango": "Mango pit",
+    "item-treeseed-olive": "Olive pits",
+    "item-treeseed-orange": "Orange seeds",
+    "item-treeseed-breadfruit": "Breadfruit seeds",
+    "item-treeseed-lychee": "Lychee seeds",
+    "item-treeseed-pomegranate": "Pomegranate seeds",
+
+    "block-seedling-seed": "Planted seed",
+    "block-seedling-sprout": "Seedling sprout"
 }

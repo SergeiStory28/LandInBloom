@@ -27,6 +27,10 @@ public class PlantHeredityData
     public float ColdHardinessOffset;
     public float HeatToleranceOffset;
     
+    public long MotherLineageId;
+    public long FatherLineageId;
+    public int InbreedingDepth;
+    
     public const string TreeKey = "landinbloom:heredity";
 
     public void ToTreeAttributes(ITreeAttribute parentTree)
@@ -48,6 +52,15 @@ public class PlantHeredityData
         
         if (CultivarName != null) sub.SetString("cultivarName", CultivarName);
         else sub.RemoveAttribute("cultivarName");
+        
+        if (MotherLineageId != 0) sub.SetLong("motherLineageId", MotherLineageId);
+        else sub.RemoveAttribute("motherLineageId");
+
+        if (FatherLineageId != 0) sub.SetLong("fatherLineageId", FatherLineageId);
+        else sub.RemoveAttribute("fatherLineageId");
+
+        if (InbreedingDepth > 0) sub.SetInt("inbreedingDepth", InbreedingDepth);
+        else sub.RemoveAttribute("inbreedingDepth");
     }
 
     public bool TryLoadFromTreeAttributes(ITreeAttribute parentTree)
@@ -69,6 +82,10 @@ public class PlantHeredityData
         
         ColdHardinessOffset = sub.GetFloat("coldHardinessOffset");
         HeatToleranceOffset = sub.GetFloat("heatToleranceOffset");
+        
+        MotherLineageId = sub.GetLong("motherLineageId", 0);
+        FatherLineageId = sub.GetLong("fatherLineageId", 0);
+        InbreedingDepth = sub.GetInt("inbreedingDepth", 0);
         
         return true;
     }

@@ -3,6 +3,7 @@
 using System;
 using System.Text;
 using LandInBloom.Systems.Core;
+using LandInBloom.Systems.Seeds;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -16,7 +17,7 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
     private bool isInitialized;
     private bool conditionInitialized;
     
-    
+    public PollinationRecord? CurrentPollination { get; set; }
     
     public BEBehaviorBushHeredity(BlockEntity blockEntity) : base(blockEntity) { }
 
@@ -70,6 +71,7 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
         base.FromTreeAttributes(tree, worldAccessForResolve);
         isInitialized = Data.TryLoadFromTreeAttributes(tree);
         conditionInitialized = Condition.TryLoadFromTreeAttributes(tree);
+        CurrentPollination = PollinationRecord.FromTreeAttributes(tree);
     }
 
     public override void ToTreeAttributes(ITreeAttribute tree)
@@ -77,7 +79,12 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
         base.ToTreeAttributes(tree);
         if (isInitialized) Data.ToTreeAttributes(tree);
         if (conditionInitialized) Condition.ToTreeAttributes(tree);
+        if (CurrentPollination != null) CurrentPollination.ToTreeAttributes(tree);
+        else tree.RemoveAttribute("landinbloom:pollination");
     }
+
+    public static bool IsWildBush(Block block)
+        => block.Variant.TryGetValue("state", out var st) && st == "wild";
 
     public override void GetBlockInfo(IPlayer forPlayer, StringBuilder dsc)
     {
@@ -87,8 +94,20 @@ public class BEBehaviorBushHeredity : BlockEntityBehavior
         bool showDebug = Api is ICoreClientAPI capi && capi.Settings.Bool["extendedDebugInfo"];
         var beBush = Blockentity.GetBehavior<BEBehaviorFruitingBush>();
         bool isDormant = beBush?.BState.Growthstate == EnumFruitingBushGrowthState.Dormant;
+        bool isWild = IsWildBush(Block);
 
-        PlantHudFormatter.AppendPlantInfo(dsc, Data, showDebug, Condition, isDormant, BaseFrostDieTemp, BaseHeatDieTemp);
+        PlantHudFormatter.AppendPlantInfo(
+            dsc, Data, showDebug, isWild ? null : Condition, isDormant, BaseFrostDieTemp, BaseHeatDieTemp);
+        
+        if (!Condition.IsDead &&
+            CurrentPollination is { IsPollinated: true } &&
+            beBush?.BState.Growthstate is EnumFruitingBushGrowthState.Flowering
+                or EnumFruitingBushGrowthState.Ripening
+                or EnumFruitingBushGrowthState.Ripe)
+        {
+            string species = Block.Variant.TryGetValue("type", out var t) ? t : "";
+            dsc.AppendLine(Pollination.FormatHudLine(CurrentPollination, Data, species));
+        }
     }
 
     public void SetHeredity(PlantHeredityData data)

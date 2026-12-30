@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using LandInBloom.Systems.Core;
+using LandInBloom.Systems.Seeds;
 using Vintagestory.API.Common;
 using Vintagestory.GameContent;
 using System.Reflection;
@@ -22,13 +24,37 @@ public static class FruitTreeRootPatches
         if (string.IsNullOrEmpty(treeType)) return;
 
         var heredity = GetOrAttachHeredity(__instance.Blockentity);
-        heredity.EnsureTreeType(treeType, FruitTreeInitRootPatches.PendingCuttingHeredity);
+        bool isGraft = FruitTreeInitRootPatches.PendingInitBranch != null &&
+                       !ReferenceEquals(__instance.Blockentity, FruitTreeInitRootPatches.PendingInitBranch);
+
+        string resolvedKey = heredity.RegisterLineage(
+            treeType,
+            FruitTreeInitRootPatches.PendingCuttingHeredity,
+            isGraft);
+
+        if (isGraft)
+        {
+            FruitTreeInitRootPatches.PendingResolvedKey = resolvedKey;
+        }
 
         if (__instance.propsByType.TryGetValue(treeType, out var props))
         {
             props.DieBelowTemp = -999f;
 
-            if (heredity.DataByType.TryGetValue(treeType, out var data))
+            if (isGraft && props.State == EnumFruitTreeState.Dead)
+            {
+                string? rootType = (__instance.Blockentity as BlockEntityFruitTreeBranch)?.TreeType;
+                bool rootAlive = !string.IsNullOrEmpty(rootType) &&
+                                 __instance.propsByType.TryGetValue(rootType, out var rootProps) &&
+                                 rootProps.State != EnumFruitTreeState.Dead;
+                if (rootAlive)
+                {
+                    props.State = EnumFruitTreeState.Young;
+                    props.lastStateChangeTotalDays = __instance.Api.World.Calendar.TotalDays;
+                }
+            }
+
+            if (resolvedKey == treeType && heredity.DataByType.TryGetValue(treeType, out var data))
             {
                 FruitTreeGrafting.ApplySeasonalAdaptation(props, heredity.GetTypeProps(treeType), data);
             }
@@ -40,6 +66,10 @@ public static class FruitTreeRootPatches
     public static void CaptureLastTickDays(FruitTreeRootBH __instance, out double __state)
     {
         __state = __instance.LastRootTickTotalDays;
+        foreach (var props in __instance.propsByType.Values)
+        {
+            props.DieBelowTemp = -999f;
+        }
     }
 
     [HarmonyPostfix]
@@ -61,35 +91,66 @@ public static class FruitTreeRootPatches
         float hoursPerYear = world.Calendar.DaysPerYear * hoursPerDay;
         float soilNpk = Plasticity.SoilFertilityToNutrient(
             world.BlockAccessor.GetBlock(rootPos.DownCopy()).Fertility);
+        var sunSamplePos = rootPos.UpCopy();
+        for (int i = 0; i < 8; i++)
+        {
+            if (world.BlockAccessor.GetBlock(sunSamplePos) is not BlockFruitTreePart) break;
+            sunSamplePos.Up();
+        }
+        float maxSun = MathF.Max(1f, world.SunBrightness);
         float sunlight = Math.Clamp(
-            world.BlockAccessor.GetLightLevel(rootPos.UpCopy(), EnumLightLevelType.OnlySunLight) / 32f,
+            world.BlockAccessor.GetLightLevel(sunSamplePos, EnumLightLevelType.OnlySunLight) / maxSun,
             0.25f, 1f);
+        float greenhouseBonus = ClimateHelper.GetGreenhouseTempBonus(world, rootPos);
 
-        // Step in ~8-hour chunks (or 1-day chunks if fast-forwarding a long time)
-        double stepDays = elapsedDays > 10.0 ? 1.0 : 1.0 / 3.0;
+        foreach (var (treeType, props) in __instance.propsByType)
+        {
+            heredity.EnsureTreeType(treeType);
+            props.DieBelowTemp = -999f;
+        }
+
+        double maxBackfillDays = Math.Max(1.0, world.Calendar.DaysPerYear * 4.0);
+        double startDay = elapsedDays > maxBackfillDays
+            ? __instance.LastRootTickTotalDays - maxBackfillDays
+            : __state;
+        double effectiveElapsed = __instance.LastRootTickTotalDays - startDay;
+
+        double stepDays = effectiveElapsed > 10.0 ? 0.5 : 1.0 / 3.0;
         bool dirty = false;
+        HashSet<string>? coldWokenTypes = null;
 
-        for (double day = __state; day < __instance.LastRootTickTotalDays; day += stepDays)
+        for (double day = startDay; day < __instance.LastRootTickTotalDays; day += stepDays)
         {
             double dtDays = Math.Min(stepDays, __instance.LastRootTickTotalDays - day);
+            double stepEndDay = day + dtDays;
             float dtHours = (float)(dtDays * hoursPerDay);
 
-            double sampleDay = Math.Floor(day) + 0.5;
-            var dayClimate = world.BlockAccessor.GetClimateAt(
-                rootPos, baseClimate, EnumGetClimateMode.ForSuppliedDate_TemperatureOnly, sampleDay);
-            float tempC = dayClimate?.Temperature ?? baseClimate.Temperature;
+            double dayFloor = Math.Floor(day);
+            double sampleDay = stepDays >= 0.5
+                ? dayFloor + ((day - dayFloor) < 0.5 ? 0.17 : 0.58)
+                : day + dtDays * 0.5;
+            bool isLiveStep = __instance.LastRootTickTotalDays - stepEndDay < 0.05 &&
+                              dtDays <= 0.5 &&
+                              Math.Abs(world.Calendar.TotalDays - __instance.LastRootTickTotalDays) < 0.5;
+            var dayClimate = isLiveStep
+                ? world.BlockAccessor.GetClimateAt(rootPos, EnumGetClimateMode.NowValues)
+                : world.BlockAccessor.GetClimateAt(
+                    rootPos, baseClimate, EnumGetClimateMode.ForSuppliedDate_TemperatureOnly, sampleDay);
+            float tempC = (dayClimate?.Temperature ?? baseClimate.Temperature) + greenhouseBonus;
 
-            foreach (var (treeType, props) in __instance.propsByType)
+            foreach (var (key, data) in heredity.DataByType)
             {
-                heredity.EnsureTreeType(treeType);
-                props.DieBelowTemp = -999f;
+                string treeType = BEBehaviorFruitTreeHeredity.GetSpeciesFromKey(key);
+                if (!__instance.propsByType.TryGetValue(treeType, out var props)) continue;
 
-                if (!heredity.DataByType.TryGetValue(treeType, out var data)) continue;
-                if (!heredity.ConditionByType.TryGetValue(treeType, out var cond)) continue;
+                heredity.EnsureCondition(key);
+                if (!heredity.ConditionByType.TryGetValue(key, out var cond)) continue;
+
+                bool isPrimary = key == treeType;
 
                 if (props.State == EnumFruitTreeState.Dead || cond.IsDead)
                 {
-                    if (props.State != EnumFruitTreeState.Dead)
+                    if (isPrimary && props.State != EnumFruitTreeState.Dead)
                     {
                         props.State = EnumFruitTreeState.Dead;
                         dirty = true;
@@ -106,7 +167,8 @@ public static class FruitTreeRootPatches
                         data, tempC, localAvgRain, sunlight,
                         soilNpk, soilNpk, soilNpk,
                         dtHours, hoursPerYear, isYoung,
-                        TreeYoungDecayPerYear, TreeMatureDecayPerYear);
+                        TreeYoungDecayPerYear, TreeMatureDecayPerYear,
+                        heredity.GetBaseFrostDieTemp(treeType));
                     dirty = true;
                 }
 
@@ -118,11 +180,13 @@ public static class FruitTreeRootPatches
 
                 if (died)
                 {
-                    props.State = EnumFruitTreeState.Dead;
-                    props.lastStateChangeTotalDays = world.Calendar.TotalDays;
+                    if (isPrimary)
+                    {
+                        props.State = EnumFruitTreeState.Dead;
+                        props.lastStateChangeTotalDays = world.Calendar.TotalDays;
+                    }
                 }
-                
-                if (!died)
+                else if (isPrimary)
                 {
                     FruitTreeGrafting.ApplySeasonalAdaptation(props, heredity.GetTypeProps(treeType), data);
 
@@ -132,7 +196,31 @@ public static class FruitTreeRootPatches
                         if (tempC >= wakeTemp)
                         {
                             props.State = EnumFruitTreeState.Flowering;
-                            props.lastStateChangeTotalDays = day;
+                            props.lastStateChangeTotalDays = stepEndDay;
+                            (coldWokenTypes ??= []).Add(treeType);
+                        }
+                    }
+                    else if (coldWokenTypes != null && coldWokenTypes.Contains(treeType))
+                    {
+                        if (props.State == EnumFruitTreeState.Flowering &&
+                            stepEndDay >= props.lastStateChangeTotalDays + props.FloweringDays)
+                        {
+                            props.State = tempC < props.EnterDormancyTemp
+                                ? EnumFruitTreeState.Empty
+                                : EnumFruitTreeState.Fruiting;
+                            props.lastStateChangeTotalDays = stepEndDay;
+                        }
+                        else if (props.State == EnumFruitTreeState.Fruiting &&
+                                 stepEndDay >= props.lastStateChangeTotalDays + props.FruitingDays)
+                        {
+                            props.State = EnumFruitTreeState.Ripe;
+                            props.lastStateChangeTotalDays = stepEndDay;
+                        }
+                        else if (props.State == EnumFruitTreeState.Ripe &&
+                                 stepEndDay >= props.lastStateChangeTotalDays + props.RipeDays)
+                        {
+                            props.State = EnumFruitTreeState.Empty;
+                            props.lastStateChangeTotalDays = stepEndDay;
                         }
                     }
                 }
@@ -140,21 +228,60 @@ public static class FruitTreeRootPatches
                 dirty = true;
             }
             
-            if (__instance.propsByType.Count > 1 &&
+            if (heredity.DataByType.Count > 1 &&
                 __instance.Blockentity is BlockEntityFruitTreeBranch rootBranch &&
                 !string.IsNullOrEmpty(rootBranch.TreeType) &&
-                heredity.DataByType.TryGetValue(rootBranch.TreeType, out var stockData))
+                __instance.propsByType.TryGetValue(rootBranch.TreeType, out var rootProps) &&
+                rootProps.State != EnumFruitTreeState.Dead)
             {
-                float dtYears = dtHours / hoursPerYear;
-                foreach (var (scionType, scionProps) in __instance.propsByType)
+                string rootKey = heredity.GetEffectiveKey();
+                if (heredity.DataByType.TryGetValue(rootKey, out var stockData) &&
+                    !(heredity.ConditionByType.TryGetValue(rootKey, out var stockCond) && stockCond.IsDead))
                 {
-                    if (scionType == rootBranch.TreeType || scionProps.State == EnumFruitTreeState.Dead) continue;
-                    if (!heredity.DataByType.TryGetValue(scionType, out var scionData)) continue;
+                    float dtYears = dtHours / hoursPerYear;
+                    foreach (var (scionKey, scionData) in heredity.DataByType)
+                    {
+                        if (scionKey == rootKey) continue;
+                        if (heredity.ConditionByType.TryGetValue(scionKey, out var scionCond) && scionCond.IsDead) continue;
 
-                    FruitTreeGrafting.ApplyMentorStep(scionData, stockData, dtYears);
-                    FruitTreeGrafting.ApplyMentorStep(stockData, scionData, dtYears);
-                    dirty = true;
+                        string scionType = BEBehaviorFruitTreeHeredity.GetSpeciesFromKey(scionKey);
+                        if (!__instance.propsByType.TryGetValue(scionType, out var scionProps) ||
+                            scionProps.State == EnumFruitTreeState.Dead)
+                            continue;
+
+                        FruitTreeGrafting.ApplyMentorStep(scionData, stockData, dtYears);
+                        FruitTreeGrafting.ApplyMentorStep(stockData, scionData, dtYears);
+                        dirty = true;
+                    }
                 }
+            }
+        }
+        
+        foreach (var (key, data) in heredity.DataByType)
+        {
+            string treeType = BEBehaviorFruitTreeHeredity.GetSpeciesFromKey(key);
+            if (__instance.propsByType.TryGetValue(treeType, out var props) &&
+                props.State is EnumFruitTreeState.Flowering or EnumFruitTreeState.Fruiting or EnumFruitTreeState.Ripe &&
+                !(heredity.ConditionByType.TryGetValue(key, out var cond) && cond.IsDead))
+            {
+                bool isFlowering = props.State == EnumFruitTreeState.Flowering;
+                heredity.PollinationByType.TryGetValue(key, out var existing);
+                if (existing == null || (isFlowering && existing.Source == EnumPollinationSource.Self))
+                {
+                    var rec = PollinationScanner.PollinateTreeNaturally(
+                        world, rootPos, treeType, data, requireFlowering: isFlowering);
+                    if (existing == null ||
+                        rec.Source != EnumPollinationSource.Self ||
+                        rec.BeeBoosted != existing.BeeBoosted)
+                    {
+                        heredity.PollinationByType[key] = rec;
+                        dirty = true;
+                    }
+                }
+            }
+            else if (heredity.PollinationByType.Remove(key))
+            {
+                dirty = true;
             }
         }
 
@@ -202,8 +329,9 @@ public static class FruitTreeHarvestPatches
     {
         if (part.Api?.Side != EnumAppSide.Server || string.IsNullOrEmpty(part.TreeType)) return;
 
-        var root = part.GetBehavior<BEBehaviorFruitTreeHeredity>()?.GetRootBehavior();
-        if (root == null || !root.DataByType.TryGetValue(part.TreeType, out var data)) return;
+        var partHeredity = part.GetBehavior<BEBehaviorFruitTreeHeredity>();
+        var root = partHeredity?.GetRootBehavior();
+        if (root == null || !root.TryGetHeredity(partHeredity, out var data)) return;
 
         var climate = part.Api.World.BlockAccessor.GetClimateAt(
             root.Pos, EnumGetClimateMode.WorldGenValues);
@@ -211,8 +339,13 @@ public static class FruitTreeHarvestPatches
             ? Plasticity.GetClimateYieldFactor(data, climate.WorldGenTemperature, climate.WorldgenRainfall)
             : 1f;
 
-        float yieldMul = data.YieldMultiplier * climateFactor;
-        var quality = ProduceQuality.ComputeFromPlant(data, climateFactor);
+        float soilNpk = Plasticity.SoilFertilityToNutrient(
+            part.Api.World.BlockAccessor.GetBlock(root.Pos.DownCopy()).Fertility);
+        float soilFactor = Plasticity.GetTreeSoilYieldFactor(data, soilNpk);
+
+        bool beeBoosted = root.TryGetPollination(partHeredity, out var poll) && poll.BeeBoosted;
+        float yieldMul = data.YieldMultiplier * climateFactor * soilFactor * (beeBoosted ? Pollination.BeeYieldBonus : 1f);
+        var quality = ProduceQuality.ComputeFromPlant(data, climateFactor * soilFactor * (beeBoosted ? 1.08f : 1f));
         ActiveTreeHarvest = (quality, yieldMul);
     }
 }
@@ -243,42 +376,65 @@ public static class FruitTreeCoolGrowthPatch
     private static readonly MethodInfo? TryGrowMethod =
         AccessTools.Method(typeof(FruitTreeGrowingBranchBH), "TryGrow");
 
-    public static void Prefix(FruitTreeGrowingBranchBH __instance)
+    public static bool Prefix(FruitTreeGrowingBranchBH __instance)
     {
-        if (TryGrowMethod == null || __instance.Api?.Side != EnumAppSide.Server) return;
-        if (__instance.Blockentity is not BlockEntityFruitTreeBranch ownBe) return;
-        if (ownBe.FoliageState == EnumFoliageState.Dead || string.IsNullOrEmpty(ownBe.TreeType)) return;
+        if (TryGrowMethod == null || __instance.Api?.Side != EnumAppSide.Server) return true;
+        if (__instance.Blockentity is not BlockEntityFruitTreeBranch ownBe) return true;
+        if (ownBe.RootOff == null || string.IsNullOrEmpty(ownBe.TreeType)) return true;
+        if (ownBe.GrowTries > 60 || ownBe.FoliageState == EnumFoliageState.Dead) return true;
 
-        var rootHeredity = ownBe.GetBehavior<BEBehaviorFruitTreeHeredity>()?.GetRootBehavior();
-        if (rootHeredity == null || !rootHeredity.DataByType.TryGetValue(ownBe.TreeType, out var data)) return;
-        if (data.ColdHardinessOffset <= 0.5f) return;
+        var partHeredity = ownBe.GetBehavior<BEBehaviorFruitTreeHeredity>();
+        var rootHeredity = partHeredity?.GetRootBehavior();
+        if (rootHeredity == null || !rootHeredity.TryGetHeredity(partHeredity, out var data)) return true;
+
+        if (rootHeredity.TryGetCondition(partHeredity, out var cond) && cond.IsDead)
+        {
+            ownBe.lastGrowthAttemptTotalDays = __instance.Api.World.Calendar.TotalDays;
+            return false;
+        }
 
         var rootBh = rootHeredity.Blockentity.GetBehavior<FruitTreeRootBH>();
-        if (rootBh == null || !rootBh.propsByType.TryGetValue(ownBe.TreeType, out var props)) return;
+        if (rootBh == null || !rootBh.propsByType.TryGetValue(ownBe.TreeType, out var props)) return true;
 
-        float minGrowTemp = 12f - FruitTreeGrafting.GetColdWakeShift(data); // down to 6C
         var world = __instance.Api.World;
+        float greenhouseBonus = ClimateHelper.GetGreenhouseTempBonus(world, ownBe.Pos);
+        if (data.ColdHardinessOffset <= 0.5f && greenhouseBonus <= 0f) return true;
+
         double totalDays = world.Calendar.TotalDays;
+        double maxBackfillDays = world.Calendar.DaysPerYear * 4.0;
+        if (ownBe.lastGrowthAttemptTotalDays > totalDays)
+        {
+            ownBe.lastGrowthAttemptTotalDays = totalDays;
+            return false;
+        }
+        ownBe.lastGrowthAttemptTotalDays = Math.Max(ownBe.lastGrowthAttemptTotalDays, totalDays - maxBackfillDays);
+
         double stepDays = props.GrowthStepDays;
-        if (stepDays <= 0 || totalDays - ownBe.lastGrowthAttemptTotalDays <= stepDays) return;
+        if (stepDays <= 0 || totalDays - ownBe.lastGrowthAttemptTotalDays <= stepDays) return false;
 
         var baseClimate = world.BlockAccessor.GetClimateAt(ownBe.Pos, EnumGetClimateMode.WorldGenValues);
-        if (baseClimate == null) return;
-        float hoursPerDay = world.Calendar.HoursPerDay;
+        if (baseClimate == null) return false;
 
-        while (totalDays - ownBe.lastGrowthAttemptTotalDays > stepDays)
+        float minGrowTemp = 12f - FruitTreeGrafting.GetColdWakeShift(data); // down to 6C
+
+        while (totalDays - ownBe.lastGrowthAttemptTotalDays > stepDays &&
+               ownBe.GrowTries <= 60 &&
+               ownBe.FoliageState != EnumFoliageState.Dead)
         {
-            double sampleDay = (int)ownBe.lastGrowthAttemptTotalDays + hoursPerDay / 2f;
+            double sampleDay = Math.Floor(ownBe.lastGrowthAttemptTotalDays) + 0.5;
             var climate = world.BlockAccessor.GetClimateAt(
                 ownBe.Pos, baseClimate, EnumGetClimateMode.ForSuppliedDate_TemperatureOnly, sampleDay);
-            float temp = climate?.Temperature ?? 0f;
+            float temp = (climate?.Temperature ?? 0f) + greenhouseBonus;
 
-            // Only step the cool northern window [minGrowTemp, 12C) that vanilla OnTick would skip.
-            if (temp < minGrowTemp || temp >= 12f) break;
+            if (temp >= minGrowTemp)
+            {
+                TryGrowMethod.Invoke(__instance, null);
+                ownBe.GrowTries++;
+            }
 
-            TryGrowMethod.Invoke(__instance, null);
             ownBe.lastGrowthAttemptTotalDays += stepDays;
-            ownBe.GrowTries++;
         }
+
+        return false;
     }
 }

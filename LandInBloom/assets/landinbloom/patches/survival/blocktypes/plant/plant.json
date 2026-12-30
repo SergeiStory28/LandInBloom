@@ -5,13 +5,15 @@
     "value": {
       "baseFrostDieTempByType": {
         "*-beautyberry-*": -6,
-        "@.*-(strawberry|blackberry|raspberry)-.*": -14,
+        "@.*-(strawberry|blackberry)-.*": -14,
+        "*-raspberry-*": -26,
         "*-cloudberry-*": -35,
         "*": -20
       },
       "baseHeatDieTempByType": {
         "*-cloudberry-*": 28,
-        "@.*-(beautyberry|blackberry|raspberry)-.*": 44,
+        "*-raspberry-*": 36,
+        "@.*-(beautyberry|blackberry|strawberry)-.*": 44,
         "*": 39
       }
     },

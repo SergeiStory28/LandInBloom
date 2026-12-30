@@ -39,11 +39,9 @@
     </ItemGroup>
 
     <ItemGroup>
-      <Folder Include="assets\landinbloom\blocktypes\" />
-      <Folder Include="assets\landinbloom\itemtypes\" />
-      <Folder Include="assets\landinbloom\recipes\" />
       <Folder Include="assets\landinbloom\shapes\" />
-      <Folder Include="assets\landinbloom\textures\" />
+      <Folder Include="assets\landinbloom\textures\item\seeds\" />
+      <Folder Include="Systems\Greenhouse\" />
     </ItemGroup>
 
 </Project>

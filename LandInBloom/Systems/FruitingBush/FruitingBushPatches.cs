@@ -4,7 +4,9 @@ using System;
 using HarmonyLib;
 using Vintagestory.GameContent;
 using LandInBloom.Systems.Core;
+using LandInBloom.Systems.Seeds;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 
 namespace LandInBloom.Systems.FruitingBush;
 
@@ -23,7 +25,8 @@ public static class FruitingBushPatches
                 ? Plasticity.GetClimateYieldFactor(heredity.Data, climate.WorldGenTemperature, climate.WorldgenRainfall)
                 : 1f;
             var (_, _, k) = GetBushNutrients(__instance);
-            __result *= heredity.Data.YieldMultiplier * climateFactor * Plasticity.GetPotassiumYieldFactor(k);
+            float beeBonus = heredity.CurrentPollination?.BeeBoosted == true ? Pollination.BeeYieldBonus : 1f;
+            __result *= heredity.Data.YieldMultiplier * climateFactor * Plasticity.GetPotassiumYieldFactor(k) * beeBonus;
         }
     }
 
@@ -43,6 +46,12 @@ public static class FruitingBushPatches
         if (heredity != null) __result *= heredity.Data.NutrientUseMultiplier;
     }
     
+    [ThreadStatic]
+    internal static bool InFastForwardUpdate;
+
+    [ThreadStatic]
+    internal static Action? PendingBushUpdateFinish;
+
     [HarmonyPostfix]
     [HarmonyPatch("onUpdate")]
     public static void WrapOnUpdate(BEBehaviorFruitingBush __instance, ref FarmlandFastForwardUpdate? __result)
@@ -56,15 +65,73 @@ public static class FruitingBushPatches
         float localAvgRain = localClimate?.WorldgenRainfall ?? 0.5f;
 
         var original = __result;
-        bool isCultivated = __instance.BState.WildBushState == null;
+        bool isCultivated = !BEBehaviorBushHeredity.IsWildBush(__instance.Block);
         float hoursPerYear = __instance.Api.World.Calendar.DaysPerYear * __instance.Api.World.Calendar.HoursPerDay;
+        var fastForwardBe = __instance.Blockentity as BlockEntityFastForwardGrowth
+                            ?? __instance.Api.World.BlockAccessor.GetBlockEntity<BlockEntityFastForwardGrowth>(__instance.Pos.DownCopy());
+        float greenhouseBonus = ClimateHelper.GetGreenhouseTempBonus(__instance.Api.World, __instance.Pos);
+        bool dirty = false;
+        bool dirtyMesh = false;
+
+        void FinishUpdate()
+        {
+            if (!heredity.Condition.IsDead)
+            {
+                var gState = __instance.BState.Growthstate;
+                if (gState is EnumFruitingBushGrowthState.Flowering
+                    or EnumFruitingBushGrowthState.Ripening
+                    or EnumFruitingBushGrowthState.Ripe)
+                {
+                    bool isFlowering = gState == EnumFruitingBushGrowthState.Flowering;
+                    var existing = heredity.CurrentPollination;
+                    if (existing == null || (isFlowering && existing.Source == EnumPollinationSource.Self))
+                    {
+                        string species = __instance.Block.Variant.TryGetValue("type", out var t) ? t : "";
+                        var rec = PollinationScanner.PollinateBushNaturally(
+                            __instance.Api.World, __instance.Pos, species, heredity.Data, requireFlowering: isFlowering);
+                        if (existing == null ||
+                            rec.Source != EnumPollinationSource.Self ||
+                            rec.BeeBoosted != existing.BeeBoosted)
+                        {
+                            heredity.CurrentPollination = rec;
+                            dirtyMesh = true;
+                        }
+                    }
+                }
+                else if (heredity.CurrentPollination != null)
+                {
+                    heredity.CurrentPollination = null;
+                    dirtyMesh = true;
+                }
+            }
+
+            if (dirtyMesh) __instance.Blockentity.MarkDirty(true);
+            else if (dirty) __instance.Blockentity.MarkDirty();
+
+            dirty = false;
+            dirtyMesh = false;
+        }
+
+        if (InFastForwardUpdate)
+        {
+            PendingBushUpdateFinish = FinishUpdate;
+        }
 
         __result = (hourInterval, conds, lightGrowthSpeedFactor, growthPaused) =>
         {
-            
             if (heredity.Condition.IsDead) return;
-            
-            float realTemp = conds.Temperature;
+
+            float origCondsTemp = conds.Temperature;
+            float realTemp = origCondsTemp;
+            if (fastForwardBe != null &&
+                __instance.Api.World.Calendar.TotalHours - fastForwardBe.TotalHoursLastUpdate < hourInterval)
+            {
+                var liveClimate = __instance.Api.World.BlockAccessor.GetClimateAt(__instance.Pos, EnumGetClimateMode.NowValues);
+                if (liveClimate != null)
+                {
+                    realTemp = liveClimate.Temperature + greenhouseBonus;
+                }
+            }
             
             var (n, p, k) = GetBushNutrients(__instance);
             bool isYoung = __instance.BState.Growthstate == EnumFruitingBushGrowthState.Young;
@@ -73,8 +140,16 @@ public static class FruitingBushPatches
             {
                 Plasticity.ApplyStep(
                     heredity.Data, realTemp, localAvgRain, (float)lightGrowthSpeedFactor,
-                    n, p, k, (float)hourInterval, hoursPerYear, isYoung);
+                    n, p, k, (float)hourInterval, hoursPerYear, isYoung,
+                    baseFrostDie: heredity.BaseFrostDieTemp);
+                dirty = true;
             }
+
+            float effectiveTemp = realTemp;
+            if (realTemp < 18f)
+                effectiveTemp = MathF.Min(18f, realTemp + heredity.Data.ColdHardinessOffset);
+            else if (realTemp > 22f)
+                effectiveTemp = MathF.Max(22f, realTemp - heredity.Data.HeatToleranceOffset);
 
             if (isCultivated)
             {
@@ -87,24 +162,23 @@ public static class FruitingBushPatches
                 if (died)
                 {
                     __instance.BState.Growthstate = EnumFruitingBushGrowthState.Dormant;
-                    __instance.Blockentity.MarkDirty(true);
+                    heredity.CurrentPollination = null;
+                    dirtyMesh = true;
+                    if (!InFastForwardUpdate) FinishUpdate();
                     return;
                 }
 
-                if (isYoung && !growthPaused && realTemp >= 4f && realTemp <= 30f)
+                if (isYoung && !growthPaused && effectiveTemp >= 4f && effectiveTemp <= 30f)
                 {
                     float nFactor = Plasticity.GetNitrogenGrowthFactor(n);
                     double extraHours = hourInterval * (nFactor - 1f);
                     __instance.BState.MatureTotalDays -= extraHours / __instance.Api.World.Calendar.HoursPerDay;
                 }
 
-                __instance.Blockentity.MarkDirty();
+                dirty = true;
             }
             
-            if (realTemp < 15f)
-                conds.Temperature = realTemp + heredity.Data.ColdHardinessOffset;
-            else if (realTemp > 20f)
-                conds.Temperature = realTemp - heredity.Data.HeatToleranceOffset;
+            conds.Temperature = effectiveTemp;
 
             try
             {
@@ -112,11 +186,31 @@ public static class FruitingBushPatches
             }
             finally
             {
-                conds.Temperature = realTemp;
+                conds.Temperature = origCondsTemp;
             }
+            
+            var gState = __instance.BState.Growthstate;
+            if (gState is not (EnumFruitingBushGrowthState.Flowering
+                or EnumFruitingBushGrowthState.Ripening
+                or EnumFruitingBushGrowthState.Ripe) &&
+                heredity.CurrentPollination != null)
+            {
+                heredity.CurrentPollination = null;
+                dirtyMesh = true;
+            }
+
+            if (!InFastForwardUpdate) FinishUpdate();
         };
     }
     
+
+    [HarmonyPrefix]
+    [HarmonyPatch(nameof(BEBehaviorFruitingBush.GetBlockInfo))]
+    public static bool SuppressDeadVanillaHud(BEBehaviorFruitingBush __instance)
+    {
+        var heredity = __instance.Blockentity?.GetBehavior<BEBehaviorBushHeredity>();
+        return heredity?.Condition.IsDead != true;
+    }
 
     [HarmonyPrefix]
     [HarmonyPatch("OnBlockInteractStart")]
@@ -133,7 +227,7 @@ public static class FruitingBushPatches
 
     [HarmonyPrefix]
     [HarmonyPatch("IsHarvestable")]
-    public static bool BlockDeadCutting(BEBehaviorFruitingBush __instance, ref bool __result)
+    public static bool BlockDeadCutting(BEBehaviorFruitingBush __instance, Entity forEntity, ref bool __result)
     {
         var heredity = __instance.Blockentity.GetBehavior<BEBehaviorBushHeredity>();
         if (heredity?.Condition.IsDead == true)
@@ -141,6 +235,14 @@ public static class FruitingBushPatches
             __result = false;
             return false;
         }
+
+        if (__instance.BState.Growthstate == EnumFruitingBushGrowthState.Ripe &&
+            (forEntity as EntityAgent)?.Controls?.Sneak == true)
+        {
+            __result = false;
+            return false;
+        }
+
         return true;
     }
 
@@ -186,13 +288,14 @@ public static class FruitingBushPatches
             ? Plasticity.GetClimateYieldFactor(heredity.Data, climate.WorldGenTemperature, climate.WorldgenRainfall)
             : 1f;
         var (_, _, k) = GetBushNutrients(bush);
-        return ProduceQuality.ComputeFromPlant(heredity.Data, climateFactor * Plasticity.GetPotassiumYieldFactor(k));
+        float beeBonus = heredity.CurrentPollination?.BeeBoosted == true ? 1.08f : 1f;
+        return ProduceQuality.ComputeFromPlant(heredity.Data, climateFactor * Plasticity.GetPotassiumYieldFactor(k) * beeBonus);
     }
     
     private static (float n, float p, float k) GetBushNutrients(BEBehaviorFruitingBush bush)
     {
         var belowPos = bush.Pos.DownCopy();
-        if (bush.BState.WildBushState == null &&
+        if (!BEBehaviorBushHeredity.IsWildBush(bush.Block) &&
             bush.Api.World.BlockAccessor.GetBlockEntity<BlockEntitySoilNutrition>(belowPos) is { } soil)
         {
             return (soil.Nutrients[0], soil.Nutrients[1], soil.Nutrients[2]);
@@ -233,6 +336,29 @@ public static class FruitingBushPatches
     }
 }
 
+[HarmonyPatch(typeof(BlockEntityFastForwardGrowth), "Update")]
+public static class BushFastForwardEndPatch
+{
+    public static void Prefix()
+    {
+        FruitingBushPatches.InFastForwardUpdate = true;
+        FruitingBushPatches.PendingBushUpdateFinish = null;
+    }
+
+    public static void Finalizer()
+    {
+        try
+        {
+            FruitingBushPatches.PendingBushUpdateFinish?.Invoke();
+        }
+        finally
+        {
+            FruitingBushPatches.PendingBushUpdateFinish = null;
+            FruitingBushPatches.InFastForwardUpdate = false;
+        }
+    }
+}
+
 [HarmonyPatch(typeof(BlockDropItemStack), nameof(BlockDropItemStack.GetNextItemStack))]
 public static class HarvestDropQualityPatch
 {
@@ -244,3 +370,4 @@ public static class HarvestDropQualityPatch
         }
     }
 }
+

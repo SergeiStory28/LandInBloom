@@ -84,6 +84,9 @@ public static class PlantHudFormatter
         float? baseHeatDie)
     {
         dsc.AppendLine($"<font color=\"{ColorDebug}\">[LiB Debug] Hash: {data.LineageId:X16}</font>");
+        string mTag = data.MotherLineageId != 0 ? $"#{data.MotherLineageId & 0xFFFF:X4}" : "none";
+        string fTag = data.FatherLineageId != 0 ? $"#{data.FatherLineageId & 0xFFFF:X4}" : "none";
+        dsc.AppendLine($"<font color=\"{ColorDebug}\">[LiB Debug] Parents: M:{mTag} F:{fTag} | Inbred: {data.InbreedingDepth}×</font>");
         dsc.AppendLine($"<font color=\"{ColorDebug}\">[LiB Debug] Yield: {data.YieldMultiplier:0.##}x | Ripe: {data.RipeDurationMultiplier:0.##}x | NPK: {data.NutrientUseMultiplier:0.##}x</font>");
 
         if (condition != null && baseFrostDie.HasValue && baseHeatDie.HasValue)
@@ -114,5 +117,14 @@ public static class PlantHudFormatter
         {
             dsc.AppendLine($"Traits: {string.Join(", ", traits)}");
         }
+        
+        if (data.InbreedingDepth >= 4)
+            dsc.AppendLine($"<font color=\"{ColorDead}\">Vigor: Degenerated ({data.InbreedingDepth}x inbred)</font>");
+        else if (data.InbreedingDepth == 3)
+            dsc.AppendLine($"<font color=\"{ColorDead}\">Vigor: Severely inbred (3x inbred)</font>");
+        else if (data.InbreedingDepth == 2)
+            dsc.AppendLine($"<font color=\"{ColorTender}\">Vigor: Weakened (2x inbred)</font>");
+        else if (data.InbreedingDepth == 1)
+            dsc.AppendLine($"<font color=\"{ColorWarn}\">Vigor: Mildly inbred (1x)</font>");
     }
 }

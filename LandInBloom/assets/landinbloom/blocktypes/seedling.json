@@ -1,0 +1,46 @@
+{
+  "code": "seedling",
+  "class": "LandInBloom.BlockSeedling",
+  "entityClass": "LandInBloom.BESeedling",
+  "variantgroups": [
+    { "code": "stage", "states": ["seed", "sprout"] }
+  ],
+  "shapeByType": {
+    "*-seed": { "base": "game:block/plant/dirtmound" },
+    "*-sprout": { "base": "game:block/plant/flower/1patch-cross-16x16" }
+  },
+  "texturesByType": {
+    "*-seed": {
+      "fertlow": { "base": "game:block/soil/fertlow" }
+    },
+    "*-sprout": {
+      "southTinted1": { "base": "game:block/plant/berrybush/cuttings/beautyberry-leaves1" },
+      "northTinted1": { "base": "game:block/plant/berrybush/cuttings/beautyberry-leaves2" },
+      "south1": { "base": "game:block/plant/berrybush/cuttings/beautyberry-stem1" },
+      "north1": { "base": "game:block/plant/berrybush/cuttings/beautyberry-stem2" }
+    }
+  },
+  "behaviors": [{ "name": "Unstable" }],
+  "renderpass": "OpaqueNoCull",
+  "drawtype": "JSON",
+  "sideopaque": { "all": false },
+  "sidesolid": { "all": false },
+  "faceCullMode": "Default",
+  "blockmaterial": "Plant",
+  "rainPermeable": true,
+  "frostable": true,
+  "replaceable": 5200,
+  "lightAbsorption": 0,
+  "resistance": 0.5,
+  "collisionbox": null,
+  "selectionboxByType": {
+    "*-seed": { "x1": 0.25, "y1": 0, "z1": 0.25, "x2": 0.75, "y2": 0.25, "z2": 0.75 },
+    "*-sprout": { "x1": 0.25, "y1": 0, "z1": 0.25, "x2": 0.75, "y2": 0.5, "z2": 0.75 }
+  },
+  "sounds": {
+    "place": "game:block/dirt",
+    "break": "game:block/plant",
+    "hit": "game:block/plant"
+  },
+  "drops": []
+}

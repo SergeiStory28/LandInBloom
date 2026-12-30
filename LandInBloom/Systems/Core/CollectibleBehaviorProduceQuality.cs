@@ -15,9 +15,9 @@ public class CollectibleBehaviorProduceQuality : CollectibleBehavior
         var quality = ProduceQuality.GetQuality(itemStack);
         string? prefix = quality switch
         {
-            EnumProduceQuality.Poor  => "Meager ",
-            EnumProduceQuality.Good  => "Plump ",
-            EnumProduceQuality.Prize => "Prize ",
+            EnumProduceQuality.Meager => "Meager ",
+            EnumProduceQuality.Plump  => "Plump ",
+            EnumProduceQuality.Prize  => "Prize ",
             _ => null
         };
 
@@ -31,9 +31,9 @@ public class CollectibleBehaviorProduceQuality : CollectibleBehavior
 
         (string label, string color) = quality switch
         {
-            EnumProduceQuality.Poor  => ("Meager", "#ff8484"),
-            EnumProduceQuality.Good  => ("Plump",  "#84ff84"),
-            EnumProduceQuality.Prize => ("Prize",  "#ffd97d"),
+            EnumProduceQuality.Meager => ("Meager", "#ff8484"),
+            EnumProduceQuality.Plump  => ("Plump",  "#84ff84"),
+            EnumProduceQuality.Prize  => ("Prize",  "#ffd97d"),
             _ => ("Ordinary", "#ffffff")
         };
 

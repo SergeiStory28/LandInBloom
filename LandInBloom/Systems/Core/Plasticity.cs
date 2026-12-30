@@ -6,10 +6,10 @@ namespace LandInBloom.Systems.Core;
 
 public static class Plasticity
 {
-    private const float MaxColdHardiness = 12f;
-    private const float MinColdHardiness = -6f;
-    private const float MaxHeatTolerance = 8f;
-    private const float MinHeatTolerance = -6f;
+    private const float ColdSoftKnee = 16f;
+    private const float HeatSoftKnee = 8f;
+    private const float DiminishingSlope = 0.25f;
+    private const float OppositeShiftRatio = 0.65f;
     
     // Multiplier Caps and floors
     private const float MaxYieldMul = 2.65f;
@@ -50,6 +50,15 @@ public static class Plasticity
 
     public static float GetNitrogenGrowthFactor(float n)
         => Math.Clamp(0.75f + (n / 100f) * 0.50f, 0.75f, 1.25f);
+    
+    public static float GetTreeSoilYieldFactor(PlantHeredityData data, float soilNutrient)
+    {
+        float expectedSoil = Math.Clamp(50f + (data.NutrientUseMultiplier - 1f) * 70f, 20f, 80f);
+        float deficit = MathF.Max(0f, expectedSoil - soilNutrient);
+        float surplus = MathF.Max(0f, soilNutrient - expectedSoil);
+        float factor = 1f - deficit * 0.0045f + MathF.Min(0.05f, surplus * 0.0015f);
+        return Math.Clamp(factor, 0.75f, 1.05f);
+    }
 
     public static void ApplyStep(
         PlantHeredityData data,
@@ -63,16 +72,20 @@ public static class Plasticity
         float hoursPerYear,
         bool isYoung,
         float youngDecayPerYear = YoungDecayPerYear,
-        float matureDecayPerYear = MatureDecayPerYear)
+        float matureDecayPerYear = MatureDecayPerYear,
+        float baseFrostDie = -18f)
     {
         if (data.Plasticity <= 0f || hoursElapsed <= 0f || hoursPerYear <= 0f) return;
 
         float years = hoursElapsed / hoursPerYear;
         float step = data.Plasticity * years;
 
-        if (tempC < 0f)
+        float coldTrigger = MathF.Max(data.OriginTemperature - 10f, baseFrostDie + 10f);
+        float heatTrigger = MathF.Max(22f, data.OriginTemperature + 6f);
+
+        if (tempC < coldTrigger)
         {
-            float coldTarget = Math.Clamp(-tempC * 0.45f, 0f, MaxColdHardiness);
+            float coldTarget = MathF.Max(0f, (coldTrigger - tempC) * 0.75f);
             if (coldTarget > data.ColdHardinessOffset)
             {
                 float nutrientHardeningMul = 1f;
@@ -80,17 +93,31 @@ public static class Plasticity
                 if (n >= 65f) nutrientHardeningMul *= 0.65f;
                 else if (n <= 30f) nutrientHardeningMul *= 1.15f;
 
-                data.ColdHardinessOffset = NudgeToward(data.ColdHardinessOffset, coldTarget, 2.5f * nutrientHardeningMul * step);
-                data.HeatToleranceOffset = NudgeToward(data.HeatToleranceOffset, MinHeatTolerance, 0.8f * step);
+                float excess = MathF.Max(0f, data.ColdHardinessOffset - ColdSoftKnee);
+                float diminishing = 1f / (1f + excess * DiminishingSlope);
+
+                float prevCold = data.ColdHardinessOffset;
+                data.ColdHardinessOffset = NudgeToward(
+                    prevCold, coldTarget, 4.5f * nutrientHardeningMul * diminishing * step);
+
+                float gained = data.ColdHardinessOffset - prevCold;
+                if (gained > 0f) data.HeatToleranceOffset -= gained * OppositeShiftRatio;
             }
         }
-        else if  (tempC > 22f)
+        else if (tempC > heatTrigger)
         {
-            float heatTarget = Math.Clamp((tempC - 22f) * 0.45f, 0f, MaxHeatTolerance);
+            float heatTarget = MathF.Max(0f, (tempC - heatTrigger) * 0.75f);
             if (heatTarget > data.HeatToleranceOffset)
             {
-                data.HeatToleranceOffset = NudgeToward(data.HeatToleranceOffset, heatTarget, 2.5f * step);
-                data.ColdHardinessOffset = NudgeToward(data.ColdHardinessOffset, MinColdHardiness, 0.8f * step);
+                float excess = MathF.Max(0f, data.HeatToleranceOffset - HeatSoftKnee);
+                float diminishing = 1f / (1f + excess * DiminishingSlope);
+
+                float prevHeat = data.HeatToleranceOffset;
+                data.HeatToleranceOffset = NudgeToward(
+                    prevHeat, heatTarget, 4.5f * diminishing * step);
+
+                float gained = data.HeatToleranceOffset - prevHeat;
+                if (gained > 0f) data.ColdHardinessOffset -= gained * OppositeShiftRatio;
             }
         }
 
@@ -202,7 +229,7 @@ public static class Plasticity
             if (n >= 65f) hardeningSpeed *= 0.60f;
             else if (n <= 30f) hardeningSpeed *= 1.15f;
 
-            float cap = (n >= 65f && !isDormant) ? 0.75f : 1.0f;
+            float cap = (n >= 65f && !isDormant && tempC > 4f) ? 0.75f : 1.0f;
             state.WoodHardening = NudgeToward(state.WoodHardening, cap, (hoursElapsed / 180f) * hardeningSpeed);
         }
         else if (tempC > 14f)
@@ -212,18 +239,19 @@ public static class Plasticity
 
         float frostLimit = GetEffectiveFrostLimit(heredity, state, baseFrostDie);
         float heatLimit = GetEffectiveHeatLimit(heredity, baseHeatDie);
+        float fragility = 1f + Math.Min(heredity.InbreedingDepth, 5) * 0.12f;
 
         if (tempC < frostLimit)
         {
-            state.FrostDamage = MathF.Min(1f, state.FrostDamage + (frostLimit - tempC) * hoursElapsed * 0.015f);
+            state.FrostDamage = MathF.Min(1f, state.FrostDamage + (frostLimit - tempC) * hoursElapsed * 0.015f * fragility);
         }
         else if (tempC > heatLimit)
         {
-            state.HeatDamage = MathF.Min(1f, state.HeatDamage + (tempC - heatLimit) * hoursElapsed * 0.015f);
+            state.HeatDamage = MathF.Min(1f, state.HeatDamage + (tempC - heatLimit) * hoursElapsed * 0.015f * fragility);
         }
         else if (tempC >= 5f && tempC <= heatLimit - 4f)
         {
-            float heal = hoursElapsed * 0.002f;
+            float heal = (hoursElapsed * 0.002f) / fragility;
             state.FrostDamage = MathF.Max(0f, state.FrostDamage - heal);
             state.HeatDamage = MathF.Max(0f, state.HeatDamage - heal);
         }

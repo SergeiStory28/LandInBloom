@@ -5,6 +5,7 @@ using HarmonyLib;
 using LandInBloom.Systems.Core;
 using LandInBloom.Systems.FruitingBush;
 using LandInBloom.Systems.FruitTree;
+using LandInBloom.Systems.Seeds;
 using Vintagestory.API.Common;
 using Vintagestory.GameContent;
 
@@ -27,6 +28,9 @@ public class LandInBloomModSystem : ModSystem
         api.RegisterBlockEntityBehaviorClass(CuttingHeredityBehaviorName, typeof(BEBehaviorCuttingHeredity));
         api.RegisterCollectibleBehaviorClass(ProduceQualityBehaviorName, typeof(CollectibleBehaviorProduceQuality));
         api.RegisterBlockEntityBehaviorClass(FruitTreeHeredityBehaviorName, typeof(BEBehaviorFruitTreeHeredity));
+        api.RegisterItemClass("LandInBloom.ItemPlantSeed", typeof(ItemPlantSeed));
+        api.RegisterBlockClass("LandInBloom.BlockSeedling", typeof(BlockSeedling));
+        api.RegisterBlockEntityClass("LandInBloom.BESeedling", typeof(BlockEntitySeedling));
         
         if (!Harmony.HasAnyPatches(Mod.Info.ModID))
         {
@@ -49,8 +53,8 @@ public class LandInBloomModSystem : ModSystem
             }
 
             if (block.BlockEntityBehaviors == null) continue;
-            TryAttatchBehavior(block, targetBehavior: "FruitingBush", newBehavior: BushHeredityBehaviorName);
-            TryAttatchBehavior(block, targetBehavior: "FruitingBushCutting", newBehavior: CuttingHeredityBehaviorName);
+            TryAttachBehavior(block, targetBehavior: "FruitingBush", newBehavior: BushHeredityBehaviorName);
+            TryAttachBehavior(block, targetBehavior: "FruitingBushCutting", newBehavior: CuttingHeredityBehaviorName);
         }
 
         foreach (var item in api.World.Items)
@@ -66,7 +70,7 @@ public class LandInBloomModSystem : ModSystem
         }
     }
 
-    private static void TryAttatchBehavior(Block block, string targetBehavior, string newBehavior)
+    private static void TryAttachBehavior(Block block, string targetBehavior, string newBehavior)
     {
         bool hasTarget = block.BlockEntityBehaviors.Any(b => b.Name == targetBehavior);
         bool alreadyAttached = block.BlockEntityBehaviors.Any(b => b.Name == newBehavior);
@@ -94,6 +98,7 @@ public class LandInBloomModSystem : ModSystem
 
     public override void Dispose()
     {
+        BEBehaviorFruitTreeHeredity.ClearRemovedRootCache();
         harmony?.UnpatchAll(Mod.Info.ModID);
         harmony = null;
         base.Dispose();

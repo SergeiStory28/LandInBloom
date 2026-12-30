@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
+using System;
 using Vintagestory.API.Common;
 
 namespace LandInBloom.Systems.Core;
 
 public enum EnumProduceQuality
 {
-    Poor = 0,
+    Meager = 0,
     Ordinary = 1,
-    Good = 2,
+    Plump = 2,
     Prize = 3
 }
 
@@ -33,34 +34,41 @@ public static class ProduceQuality
 
     public static float GetSatietyMultiplier(EnumProduceQuality q) => q switch
     {
-        EnumProduceQuality.Poor  => 0.75f,
-        EnumProduceQuality.Good  => 1.25f,
-        EnumProduceQuality.Prize => 1.50f,
+        EnumProduceQuality.Meager => 0.75f,
+        EnumProduceQuality.Plump  => 1.25f,
+        EnumProduceQuality.Prize  => 1.50f,
         _ => 1.0f
     };
 
     public static float GetJuiceMultiplier(EnumProduceQuality q) => q switch
     {
-        EnumProduceQuality.Poor  => 0.75f,
-        EnumProduceQuality.Good  => 1.25f,
-        EnumProduceQuality.Prize => 1.50f,
+        EnumProduceQuality.Meager => 0.75f,
+        EnumProduceQuality.Plump  => 1.25f,
+        EnumProduceQuality.Prize  => 1.50f,
         _ => 1.0f
     };
     
     public static float GetPerishRateMultiplier(EnumProduceQuality q) => q switch
     {
-        EnumProduceQuality.Poor  => 1.15f,
-        EnumProduceQuality.Good  => 0.85f,
-        EnumProduceQuality.Prize => 0.75f,
+        EnumProduceQuality.Meager => 1.15f,
+        EnumProduceQuality.Plump  => 0.85f,
+        EnumProduceQuality.Prize  => 0.75f,
         _ => 1.0f
     };
 
     public static EnumProduceQuality ComputeFromPlant(PlantHeredityData data, float climateFactor)
     {
-        float score = data.YieldMultiplier * climateFactor;
-        if (score < 0.85f) return EnumProduceQuality.Poor;
-        if (score < 1.15f) return EnumProduceQuality.Ordinary;
-        if (score >= 1.45f && data.Generation >= 1) return EnumProduceQuality.Prize;
-        return EnumProduceQuality.Good;
+        float vigorPenalty = MathF.Max(0.60f, 1f - data.InbreedingDepth * 0.12f);
+        float score = data.YieldMultiplier * climateFactor * vigorPenalty;
+
+        EnumProduceQuality q;
+        if (score < 0.85f) q = EnumProduceQuality.Meager;
+        else if (score < 1.15f) q = EnumProduceQuality.Ordinary;
+        else if (score >= 1.45f && data.Generation >= 1) q = EnumProduceQuality.Prize;
+        else q = EnumProduceQuality.Plump;
+
+        if (data.InbreedingDepth >= 3 && q > EnumProduceQuality.Ordinary) return EnumProduceQuality.Ordinary;
+        if (data.InbreedingDepth >= 2 && q > EnumProduceQuality.Plump) return EnumProduceQuality.Plump;
+        return q;
     }
 }

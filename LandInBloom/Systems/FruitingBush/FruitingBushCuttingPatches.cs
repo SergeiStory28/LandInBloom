@@ -81,6 +81,7 @@ public static class CuttingMaturePatch
     public static void Prefix(BEBehaviorFruitingBushCutting __instance, out PlantHeredityData? __state)
     {
         __state = null;
+        if (__instance.Api?.Side != EnumAppSide.Server) return;
         if (__instance.Api.World.Calendar.TotalDays < __instance.matureTotalDays) return;
 
         var heredity = __instance.Blockentity.GetBehavior<BEBehaviorCuttingHeredity>();
@@ -92,12 +93,22 @@ public static class CuttingMaturePatch
 
     public static void Postfix(BEBehaviorFruitingBushCutting __instance, PlantHeredityData? __state)
     {
-        if (__state == null) return;
+        if (__instance.Api?.Side != EnumAppSide.Server) return;
 
-        var newBush = __instance.Api.World.BlockAccessor
-            .GetBlockEntity(__instance.Pos)?
-            .GetBehavior<BEBehaviorBushHeredity>();
-        newBush?.SetHeredity(__state);
+        var newBe = __instance.Api.World.BlockAccessor.GetBlockEntity(__instance.Pos);
+        if (newBe == null) return;
+
+        var beBush = newBe.GetBehavior<BEBehaviorFruitingBush>();
+        if (beBush != null && beBush.BState.Traits.Length > 0)
+        {
+            beBush.BState.Traits = [];
+            newBe.MarkDirty();
+        }
+
+        if (__state != null)
+        {
+            newBe.GetBehavior<BEBehaviorBushHeredity>()?.SetHeredity(__state);
+        }
     }
 }
 

@@ -24,14 +24,15 @@ public static class FruitTreeCuttingItemPatches
 
         var heredity = be.GetBehavior<BEBehaviorFruitTreeHeredity>();
         var root = heredity?.GetRootBehavior();
-        if (root == null || !root.DataByType.TryGetValue(be.TreeType, out var data)) return;
+        if (root == null || !root.TryGetHeredity(heredity, out var data)) return;
 
         bool choppingLiveBranch = be.PartType != EnumTreePartType.Cutting;
         int toolTier = byPlayer?.InventoryManager?.ActiveHotbarSlot?.Itemstack?.Collectible?.ToolTier ?? 2;
         var cutQuality = choppingLiveBranch
             ? FruitTreeGrafting.GetCutQualityFromToolTier(toolTier)
             : heredity?.CuttingQuality ?? EnumCutQuality.Standard;
-        var woodMaturity = choppingLiveBranch && root.ConditionByType.TryGetValue(be.TreeType, out var cond)
+        bool hasCond = root.TryGetCondition(heredity, out var cond);
+        var woodMaturity = choppingLiveBranch && hasCond
             ? FruitTreeGrafting.GetWoodMaturityFromHardening(cond.WoodHardening)
             : heredity?.CuttingWood ?? EnumWoodMaturity.SemiHardwood;
 
@@ -40,6 +41,16 @@ public static class FruitTreeCuttingItemPatches
             var stack = __result[i];
             if (stack?.Collectible is BlockFruitTreeBranch && stack.Collectible.Variant["type"] == "cutting")
             {
+                if (hasCond && cond.IsDead)
+                {
+                    var firewood = world.GetItem(new AssetLocation("firewood"));
+                    if (firewood != null)
+                    {
+                        __result[i] = new ItemStack(firewood, 2);
+                        continue;
+                    }
+                }
+
                 if (choppingLiveBranch && cutQuality == EnumCutQuality.Bruised && world.Rand.NextDouble() < 0.25)
                 {
                     var stick = world.GetItem(new AssetLocation("stick"));
@@ -105,11 +116,19 @@ public static class FruitTreeInitRootPatches
     [ThreadStatic]
     internal static EnumWoodMaturity PendingWoodMaturity;
 
+    [ThreadStatic]
+    internal static BlockEntityFruitTreeBranch? PendingInitBranch;
+
+    [ThreadStatic]
+    internal static string? PendingResolvedKey;
+
     [HarmonyPrefix]
     [HarmonyPatch(nameof(BlockEntityFruitTreeBranch.InitTreeRoot))]
-    public static void CaptureCuttingHeredity(ItemStack? parentPlantStack)
+    public static void CaptureCuttingHeredity(BlockEntityFruitTreeBranch __instance, ItemStack? parentPlantStack)
     {
         PendingCuttingHeredity = null;
+        PendingInitBranch = __instance;
+        PendingResolvedKey = null;
         PendingCutQuality = FruitTreeGrafting.GetCutQuality(parentPlantStack);
         PendingWoodMaturity = FruitTreeGrafting.GetWoodMaturity(parentPlantStack);
         if (parentPlantStack?.Attributes == null) return;
@@ -125,17 +144,26 @@ public static class FruitTreeInitRootPatches
     [HarmonyPatch(nameof(BlockEntityFruitTreeBranch.InitTreeRoot))]
     public static void ApplyCuttingQuality(BlockEntityFruitTreeBranch __instance)
     {
-        if (__instance.PartType != EnumTreePartType.Cutting) return;
-        if (PendingCutQuality == EnumCutQuality.Standard && PendingWoodMaturity == EnumWoodMaturity.SemiHardwood)
-            return;
-
         var heredity = __instance.GetBehavior<BEBehaviorFruitTreeHeredity>();
-        if (heredity != null)
+        if (heredity == null) return;
+
+        bool dirty = false;
+
+        if (!string.IsNullOrEmpty(PendingResolvedKey) && PendingResolvedKey != __instance.TreeType)
+        {
+            heredity.PartHeredityKey = PendingResolvedKey;
+            dirty = true;
+        }
+
+        if (__instance.PartType == EnumTreePartType.Cutting &&
+            (PendingCutQuality != EnumCutQuality.Standard || PendingWoodMaturity != EnumWoodMaturity.SemiHardwood))
         {
             heredity.CuttingQuality = PendingCutQuality;
             heredity.CuttingWood = PendingWoodMaturity;
-            __instance.MarkDirty(true);
+            dirty = true;
         }
+
+        if (dirty) __instance.MarkDirty(true);
     }
 
     [HarmonyFinalizer]
@@ -143,6 +171,8 @@ public static class FruitTreeInitRootPatches
     public static void ClearCuttingHeredity()
     {
         PendingCuttingHeredity = null;
+        PendingInitBranch = null;
+        PendingResolvedKey = null;
         PendingCutQuality = EnumCutQuality.Standard;
         PendingWoodMaturity = EnumWoodMaturity.SemiHardwood;
     }
@@ -204,7 +234,21 @@ public static class FruitTreeSealantPatch
 [HarmonyPatch(typeof(FruitTreeGrowingBranchBH))]
 public static class FruitTreeSurvivalChancePatches
 {
-    public readonly record struct SavedChance(FruitTreeTypeProperties Props, bool IsVertical, float Original);
+    private static readonly AccessTools.FieldRef<FruitTreeProperties, FruitingStateChangeDelegate?> StateChangeHandlersRef =
+        AccessTools.FieldRefAccess<FruitTreeProperties, FruitingStateChangeDelegate?>("OnFruitingStateChange");
+
+    private static readonly AccessTools.FieldRef<FruitTreeProperties, EnumFruitTreeState> StateFieldRef =
+        AccessTools.FieldRefAccess<FruitTreeProperties, EnumFruitTreeState>("state");
+
+    public readonly record struct SavedChance(
+        FruitTreeTypeProperties Props,
+        bool IsVertical,
+        float Original,
+        FruitTreeProperties? ProtectedTreeProps,
+        EnumFruitTreeState SavedState,
+        FruitingStateChangeDelegate? SavedHandlers,
+        BEBehaviorFruitTreeHeredity? RootHeredity,
+        string? SecondaryKey);
 
     [HarmonyPrefix]
     [HarmonyPatch("TryGrow")]
@@ -226,16 +270,86 @@ public static class FruitTreeSurvivalChancePatches
         if (isVertical) typeProps.CuttingRootingChance = dynamicChance;
         else typeProps.CuttingGraftChance = dynamicChance;
 
-        __state = new SavedChance(typeProps, isVertical, original);
+        FruitTreeProperties? protectedProps = null;
+        EnumFruitTreeState savedState = EnumFruitTreeState.Young;
+        FruitingStateChangeDelegate? savedHandlers = null;
+        BEBehaviorFruitTreeHeredity? rootHeredity = null;
+        string? secondaryKey = null;
+
+        var cuttingHeredity = ownBe.GetBehavior<BEBehaviorFruitTreeHeredity>();
+        if (!string.IsNullOrEmpty(cuttingHeredity?.PartHeredityKey))
+        {
+            rootHeredity = cuttingHeredity.GetRootBehavior();
+            var rootBh = rootHeredity?.Blockentity.GetBehavior<FruitTreeRootBH>();
+            if (rootBh != null &&
+                rootBh.propsByType.TryGetValue(ownBe.TreeType, out var existingProps) &&
+                existingProps.State != EnumFruitTreeState.Dead)
+            {
+                protectedProps = existingProps;
+                savedState = StateFieldRef(existingProps);
+                savedHandlers = StateChangeHandlersRef(existingProps);
+                StateChangeHandlersRef(existingProps) = null;
+                secondaryKey = cuttingHeredity.PartHeredityKey;
+            }
+        }
+
+        __state = new SavedChance(
+            typeProps, isVertical, original,
+            protectedProps, savedState, savedHandlers,
+            rootHeredity, secondaryKey);
     }
 
     [HarmonyFinalizer]
     [HarmonyPatch("TryGrow")]
-    public static void RestoreTryGrowChance(SavedChance? __state)
+    public static void RestoreTryGrowChance(FruitTreeGrowingBranchBH __instance, SavedChance? __state)
     {
         if (__state is not { } s) return;
         if (s.IsVertical) s.Props.CuttingRootingChance = s.Original;
         else s.Props.CuttingGraftChance = s.Original;
+
+        if (s.ProtectedTreeProps != null)
+        {
+            var newlyAddedHandlers = StateChangeHandlersRef(s.ProtectedTreeProps);
+            StateFieldRef(s.ProtectedTreeProps) = s.SavedState;
+            StateChangeHandlersRef(s.ProtectedTreeProps) =
+                (FruitingStateChangeDelegate?)Delegate.Combine(s.SavedHandlers, newlyAddedHandlers);
+            newlyAddedHandlers?.Invoke(s.SavedState);
+
+            if (__instance.Blockentity is BlockEntityFruitTreeBranch ownBe &&
+                ownBe.FoliageState == EnumFoliageState.Dead &&
+                s.RootHeredity != null &&
+                !string.IsNullOrEmpty(s.SecondaryKey))
+            {
+                s.RootHeredity.DataByType.Remove(s.SecondaryKey);
+                s.RootHeredity.ConditionByType.Remove(s.SecondaryKey);
+                s.RootHeredity.PollinationByType.Remove(s.SecondaryKey);
+                s.RootHeredity.Blockentity.MarkDirty(true);
+            }
+        }
+    }
+
+    [HarmonyPostfix]
+    [HarmonyPatch("TryGrowTo")]
+    public static void PropagatePartHeredityKey(
+        FruitTreeGrowingBranchBH __instance,
+        BlockFacing facing,
+        int len,
+        bool __result)
+    {
+        if (!__result || __instance.Api?.Side != EnumAppSide.Server) return;
+
+        var parentHeredity = __instance.Blockentity.GetBehavior<BEBehaviorFruitTreeHeredity>();
+        if (string.IsNullOrEmpty(parentHeredity?.PartHeredityKey)) return;
+
+        var childPos = __instance.Blockentity.Pos.AddCopy(facing, len);
+        var childHeredity = __instance.Api.World.BlockAccessor
+            .GetBlockEntity(childPos)?
+            .GetBehavior<BEBehaviorFruitTreeHeredity>();
+        if (childHeredity != null)
+        {
+            childHeredity.PartHeredityKey = parentHeredity.PartHeredityKey;
+            childHeredity.Blockentity.MarkDirty(true);
+        }
     }
 
     [HarmonyPrefix]
@@ -268,7 +382,7 @@ public static class FruitTreeSurvivalChancePatches
         var rootBranch = rootHeredity?.Blockentity as BlockEntityFruitTreeBranch;
 
         float climateFactor = 1f;
-        if (rootHeredity != null && rootHeredity.DataByType.TryGetValue(ownBe.TreeType, out var data))
+        if (rootHeredity != null && rootHeredity.TryGetHeredity(cuttingHeredity, out var data))
         {
             var climate = api.World.BlockAccessor.GetClimateAt(ownBe.Pos, EnumGetClimateMode.WorldGenValues);
             if (climate != null)
@@ -279,11 +393,17 @@ public static class FruitTreeSurvivalChancePatches
 
         int soilFertility = api.World.BlockAccessor.GetBlock(ownBe.Pos.DownCopy()).Fertility;
         bool isRootingInSoil = ownBe.GrowthDir.IsVertical && soilFertility > 0;
+        string? stockType = rootBranch?.TreeType;
+        if (!isRootingInSoil && ownBe.GrowthDir.IsVertical)
+        {
+            var belowBranch = api.World.BlockAccessor.GetBlockEntity(ownBe.Pos.DownCopy()) as BlockEntityFruitTreeBranch;
+            stockType = belowBranch?.TreeType ?? stockType;
+        }
 
         float dynamicChance = FruitTreeGrafting.ComputeSurvivalChance(
             isRootingInSoil,
             ownBe.TreeType,
-            rootBranch?.TreeType,
+            stockType,
             soilFertility,
             climateFactor,
             cuttingHeredity?.CuttingQuality ?? EnumCutQuality.Standard,
